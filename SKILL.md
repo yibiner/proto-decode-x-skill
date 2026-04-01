@@ -12,15 +12,14 @@ description: Decode protobuf wire-format payloads from hex, base64, Java decimal
 在这些场景主动使用本 skill：
 
 - 用户要求解析 protobuf 二进制、proto wire format、gRPC payload
-- 用户提供 hex、base64、Java 字节数组、Java 转义串、二进制文件，要求“解码成 protobuf”
+- 用户提供 hex、base64、Java 字节数组、Java 转义串、二进制文件，要求“解码成 protobuf”或者“解码pb数据”
 - 用户要求逆向 protobuf 数据、查看字段号 / wire type / 原始值
-- 用户要求按 ProtoDecodeX 的逻辑复现解码结果
 
 ## 快速流程
 
 按下面顺序执行：
 
-1. 先把输入规范化成字节数组
+1. 优先使用 `scripts/normalize_input.py` 把输入规范化成标准 hex / bytes
 2. 再按 protobuf wire format 顺序解码字段
 3. 对字段值做多种解释
 4. 如有需要，再补 schema 映射或 XOR smart decode
@@ -46,6 +45,19 @@ description: Decode protobuf wire-format payloads from hex, base64, Java decimal
 4. Base64
 
 规范化结果统一为 `Uint8Array` / `Buffer`。
+
+优先执行脚本：
+
+```bash
+python3 scripts/normalize_input.py --input '8, 150, 1'
+python3 scripts/normalize_input.py --input 'CJYB' --hex-only
+```
+
+使用规则：
+
+1. 能执行脚本时，优先使用脚本，不要手写转换结果
+2. 脚本输出的 `hex` 可作为后续 protobuf 解码的标准输入
+3. 只有在脚本不可用时，才按文档规则手动转换
 
 ## 2. 字段解码规则
 
@@ -154,34 +166,39 @@ description: Decode protobuf wire-format payloads from hex, base64, Java decimal
 }
 ```
 
-优先使用固定的树形文本格式输出，尤其适用于存在嵌套 message 的场景：
+优先使用固定的树形文本格式输出，尤其适用于存在嵌套 message 的场景。推荐使用“单行树节点 + 原始值 + 候选解释”的紧凑形式：
 
 ```text
-field 1 (LENDELIM)
-└── field 1 (LENDELIM)
-    ├── field 1 = 1
-    ├── field 2 = 1
-    ├── field 3 = 2
-    └── field 4 = "123"
-└── field 2 = 53
-└── field 3 = 32
-└── field 4 = 1
-└── field 5 = 1
-└── field 8 = 53
-└── field 9 = 111
-└── field 10 = 37
-└── field 11 = 1
-└── field 14 = 111
+field 1 (LENDELIM) raw=0a 25 ... | embedded message
+└── field 1 (LENDELIM) raw=08 01 10 01 ... | embedded message
+    ├── field 1 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+    ├── field 2 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+    ├── field 3 (VARINT) raw=2 | uint=2 | sint=1
+    └── field 4 (LENDELIM) raw=35 63 32 66 ... | string="123"
+└── field 2 (VARINT) raw=53 | uint=53 | sint=-27
+└── field 3 (VARINT) raw=32 | uint=32 | sint=16
+└── field 4 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+└── field 5 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+└── field 8 (VARINT) raw=53 | uint=53 | sint=-27
+└── field 9 (VARINT) raw=111 | uint=111 | sint=-56
+└── field 10 (VARINT) raw=37 | uint=37 | sint=-19
+└── field 11 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+└── field 14 (VARINT) raw=930628 | uint=930628 | sint=465314
 ```
 
 输出约束：
 
 1. 每一行都以 `field <字段号>` 开头
-2. `LENDELIM` 字段若可递归解码，先输出当前字段，再缩进输出子字段
-3. 标量字段优先输出为 `field N = value`
-4. 无 schema 时，保留 `LENDELIM / VARINT / FIXED32 / FIXED64` 这些类型名
-5. 可打印字符串使用双引号包裹
-6. 若存在剩余未解码字节，在树形结果后单独补一行 `leftOver: <hex>`
+2. 每行优先使用 `field N (TYPE) raw=... | 候选解释...` 的形式
+3. `LENDELIM` 字段若可递归解码，先输出当前字段，再缩进输出子字段
+4. 无 schema 时，不要只给单一语义，必须保留 `VARINT / FIXED32 / FIXED64 / LENDELIM` 原始类型，并补充候选解释
+5. `VARINT` 默认显示 `uint`；若 `sint` 不同则同时显示 `sint`；值为 `0/1` 时补 `bool`
+6. `FIXED32` 默认显示 `raw`、`int32`、`uint32`、`float`
+7. `FIXED64` 默认显示 `raw`、`int64`、`uint64`、`double`
+8. `LENDELIM` 默认显示 `raw`，并视情况补 `string`、`bytes`、`embedded message`、`packed repeated`
+9. 可打印字符串使用双引号包裹
+10. 原始 hex 很长时可截断显示为 `aa bb cc ...`
+11. 若存在剩余未解码字节，在树形结果后单独补一行 `leftOver: <hex>`
 
 说明结果时优先给出：
 
@@ -202,5 +219,6 @@ field 1 (LENDELIM)
 
 - 官方语法与语言规范：[Proto3 Language Guide](https://protobuf.dev/programming-guides/proto3/)
 - 官方编码格式文档：[Encoding](https://protobuf.dev/programming-guides/encoding/)
+- 输入规范化脚本：`scripts/normalize_input.py`
 - 细节规范与边界条件：见 [reference.md](reference.md)
 - 具体输入输出样例：见 [examples.md](examples.md)

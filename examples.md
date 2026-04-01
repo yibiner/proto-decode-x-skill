@@ -294,30 +294,38 @@ message Person {
 
 ## 12. 固定树形输出格式
 
-当存在嵌套 message 时，优先输出为：
+当存在嵌套 message 时，优先输出为“单行树节点 + 原始值 + 候选解释”的紧凑格式：
 
 ```text
-field 1 (LENDELIM)
-└── field 1 (LENDELIM)
-    ├── field 1 = 1
-    ├── field 2 = 1
-    ├── field 3 = 2
-    └── field 4 = "5c2faf3cf491-0131Q60X35E8G4EU"
-└── field 2 = 53
-└── field 3 = 32
-└── field 4 = 1
-└── field 5 = 1
-└── field 8 = 53
-└── field 9 = 111
-└── field 10 = 37
-└── field 11 = 1
-└── field 14 = 930628
+field 1 (LENDELIM) raw=0a 25 ... | embedded message
+└── field 1 (LENDELIM) raw=08 01 10 01 18 02 22 1d ... | embedded message
+    ├── field 1 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+    ├── field 2 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+    ├── field 3 (VARINT) raw=2 | uint=2 | sint=1
+    └── field 4 (LENDELIM) raw=35 63 32 66 61 66 ... | string="5c2faf3cf491-0131Q60X35E8G4EU"
+└── field 2 (VARINT) raw=53 | uint=53 | sint=-27
+└── field 3 (VARINT) raw=32 | uint=32 | sint=16
+└── field 4 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+└── field 5 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+└── field 8 (VARINT) raw=53 | uint=53 | sint=-27
+└── field 9 (VARINT) raw=111 | uint=111 | sint=-56
+└── field 10 (VARINT) raw=37 | uint=37 | sint=-19
+└── field 11 (VARINT) raw=1 | uint=1 | sint=-1 | bool=true
+└── field 14 (VARINT) raw=930628 | uint=930628 | sint=465314
 ```
 
 适用规则：
 
-- 父节点先输出字段号与类型
+- 父节点先输出字段号、wire type、原始值
+- 再在同一行补候选解释，用 `|` 分隔
 - 能继续解码的 `LENDELIM` 再向下展开
-- 标量字段直接输出 `field N = value`
+- `VARINT` 默认显示 `uint`，有意义时补 `sint`、`bool`
+- `FIXED32 / FIXED64` 显示原始 hex 与多种数值解释
 - 字符串使用双引号
 - 若有剩余字节，最后补 `leftOver: ...`
+
+这种形式比只输出 `field N = value` 更方便，因为它同时保留了：
+
+- 结构层级
+- 原始编码事实
+- 多种候选语义解释
